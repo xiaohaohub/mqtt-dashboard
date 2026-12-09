@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MQTT Dashboard</title>
+  <link rel="stylesheet" href="css/style.css?v=48">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-actions">
+      <span class="conn" id="conn" title="">
+        <span class="dot"></span>
+        <span id="conn-text">MQTT 未连接</span>
+      </span>
+      <div class="add-wrap">
+        <button class="btn btn-primary" id="btn-add" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14"/><path d="M5 12h14"/>
+          </svg>
+          添加卡片
+        </button>
+        <div class="menu" id="add-menu" hidden></div>
+      </div>
+      <button class="btn btn-icon" id="btn-theme" type="button" title="切换到深色主题" aria-label="切换到深色主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+      <button class="btn btn-icon" id="btn-mqtt" type="button" title="MQTT 服务器设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <section class="empty" id="empty" hidden>
+    <h2>还没有卡片</h2>
+    <p>点击右上角「添加卡片」选择卡片类型，再为卡片填写 MQTT 主题即可开始。</p>
+  </section>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <div class="modal" id="mqtt-dialog" hidden>
+    <div class="modal-mask"></div>
+    <form id="mqtt-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="mqtt-dialog-title" tabindex="-1">
+      <header class="dialog-head">
+        <h2 id="mqtt-dialog-title">MQTT 服务器</h2>
+        <button type="button" class="btn-close" data-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </header>
+      <div class="dialog-body">
+        <div class="field-row">
+          <div class="field field--proto">
+            <label for="mf-protocol">协议</label>
+            <select id="mf-protocol">
+              <option value="mqtt">mqtt</option>
+              <option value="mqtts">mqtts</option>
+              <option value="ws">ws</option>
+              <option value="wss">wss</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="mf-host">服务器地址</label>
+            <input id="mf-host" type="text" placeholder="192.168.1.10 或 broker.emqx.io" required>
+          </div>
+          <div class="field field--narrow">
+            <label for="mf-port">端口</label>
+            <input id="mf-port" type="number" min="1" max="65535" placeholder="1883" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="mf-user">用户名</label>
+          <input id="mf-user" type="text" autocomplete="username" placeholder="可选">
+        </div>
+        <div class="field">
+          <label for="mf-pass">密码</label>
+          <input id="mf-pass" type="password" autocomplete="current-password" placeholder="可选">
+        </div>
+        <div class="field-row">
+          <div class="field field--proto">
+            <label for="mf-client-mode">Client ID 模式</label>
+            <select id="mf-client-mode">
+              <option value="fixed">固定 ID</option>
+              <option value="random">随机 ID</option>
+            </select>
+          </div>
+          <div class="field" id="mf-client-field">
+            <label for="mf-client">固定 Client ID</label>
+            <input id="mf-client" type="text" placeholder="例如 my-device-001">
+          </div>
+        </div>
+        <div class="field">
+          <small>由 Node 服务端与 MQTT 服务器保持连接，浏览器不直接连接 Broker。随机模式连接时由服务端生成 mqtt-dashboard-随机数；配置保存在服务端 config.json。</small>
+        </div>
+      </div>
+      <footer class="dialog-foot">
+        <button type="button" class="btn btn-danger" id="mqtt-disconnect">断开连接</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn btn-primary">保存并连接</button>
+      </footer>
+    </form>
+  </div>
+
+  <div class="modal" id="card-dialog" hidden>
+    <div class="modal-mask"></div>
+    <form id="card-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="card-dialog-title" tabindex="-1">
+      <header class="dialog-head">
+        <h2 id="card-dialog-title">卡片设置</h2>
+        <button type="button" class="btn-close" data-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </header>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="cf-title">标题</label>
+          <input id="cf-title" type="text" required>
+        </div>
+        <div class="field">
+          <label>强调色</label>
+          <div class="swatches" id="cf-accents"></div>
+        </div>
+        <div class="field">
+          <label>图标</label>
+          <div class="icons" id="cf-icons"></div>
+        </div>
+        <div id="cf-fields"></div>
+      </div>
+      <footer class="dialog-foot">
+        <button type="button" class="btn btn-danger" id="cf-delete">删除卡片</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </footer>
+    </form>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/app.js?v=48"></script>
+</body>
+</html>
