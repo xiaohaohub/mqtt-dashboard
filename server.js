@@ -160,18 +160,19 @@ function topicMatches(filter, topic) {
 function resubscribeAll() {
   if (!mqttClient || !mqttClient.connected) return;
   subscribedTopics.clear();
+  const needed = new Set(conditionSubscribeTopics());
   for (const set of socketTopics.values()) {
-    for (const topic of set) {
-      if (subscribedTopics.has(topic)) continue;
-      mqttClient.subscribe(topic);
-      subscribedTopics.add(topic);
-    }
+    for (const topic of set) needed.add(topic);
+  }
+  for (const topic of needed) {
+    mqttClient.subscribe(topic);
+    subscribedTopics.add(topic);
   }
 }
 
 function refreshSubscriptions() {
   if (!mqttClient || !mqttClient.connected) return;
-  const needed = new Set();
+  const needed = new Set(conditionSubscribeTopics());
   for (const set of socketTopics.values()) {
     for (const topic of set) needed.add(topic);
   }
@@ -251,6 +252,7 @@ function connectBroker(raw) {
     const text = payload.toString();
     lastMessages.set(topic, text);
     io.emit('mqtt:message', { topic, payload: text, retained: !!(packet && packet.retain) });
+    evaluateConditionCards(topic, text);
   });
 }
 
@@ -572,6 +574,232 @@ function tickCron() {
   }
 }
 
+/* ================= 条件卡片 ================= */
+
+const CONDITION_OPS = new Set(['>', '>=', '<', '<=', '==', '!=']);
+const conditionStates = new Map(); // card.id -> { signature, key, label, value, topic, payload, published, error }
+
+function conditionCardsOf(config) {
+  const list = config && Array.isArray(config.cards) ? config.cards : [];
+  return list.filter((card) => card && card.type === 'condition' && card.id);
+}
+
+function conditionCards() {
+  return conditionCardsOf(appConfig);
+}
+
+function conditionConfigOf(card) {
+  return card && card.config && typeof card.config === 'object' && !Array.isArray(card.config)
+    ? card.config
+    : {};
+}
+
+function conditionSubscribeTopics() {
+  const set = new Set();
+  for (const card of conditionCards()) {
+    const topic = String(conditionConfigOf(card).topic || '').trim();
+    if (topic) set.add(topic);
+  }
+  return set;
+}
+
+function conditionBranches(cfg) {
+  const list = Array.isArray(cfg.branches) ? cfg.branches : [];
+  const result = [];
+  for (const branch of list) {
+    if (!branch || typeof branch !== 'object') continue;
+    const op = String(branch.op || '').trim();
+    if (!CONDITION_OPS.has(op)) continue;
+    result.push({
+      op,
+      value: String(branch.value === undefined || branch.value === null ? '' : branch.value).trim(),
+      topic: String(branch.topic || '').trim(),
+      payload: branch.payload === undefined || branch.payload === null ? '' : String(branch.payload),
+    });
+  }
+  return result;
+}
+
+function conditionSignature(cfg) {
+  return JSON.stringify({
+    topic: String(cfg.topic || '').trim(),
+    branches: conditionBranches(cfg),
+  });
+}
+
+function conditionMode(cfg) {
+  return cfg.mode === 'always' ? 'always' : 'change';
+}
+
+function conditionNumber(text) {
+  const value = String(text === undefined || text === null ? '' : text).trim();
+  if (!value) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function compareCondition(op, leftText, rightText) {
+  const left = String(leftText === undefined || leftText === null ? '' : leftText).trim();
+  const right = String(rightText === undefined || rightText === null ? '' : rightText).trim();
+  if (op === '==' || op === '!=') {
+    const leftNumber = conditionNumber(left);
+    const rightNumber = conditionNumber(right);
+    const equal =
+      leftNumber !== null && rightNumber !== null ? leftNumber === rightNumber : left === right;
+    return op === '==' ? equal : !equal;
+  }
+  const leftNumber = conditionNumber(left);
+  const rightNumber = conditionNumber(right);
+  if (leftNumber === null || rightNumber === null) return false;
+  if (op === '>') return leftNumber > rightNumber;
+  if (op === '>=') return leftNumber >= rightNumber;
+  if (op === '<') return leftNumber < rightNumber;
+  if (op === '<=') return leftNumber <= rightNumber;
+  return false;
+}
+
+function conditionMatches(cfg, payload) {
+  const value = String(payload === undefined || payload === null ? '' : payload).trim();
+  const branches = conditionBranches(cfg);
+  for (let index = 0; index < branches.length; index++) {
+    const branch = branches[index];
+    if (!compareCondition(branch.op, value, branch.value)) continue;
+    return {
+      key: 'b' + index,
+      label: branch.op + ' ' + branch.value,
+      topic: branch.topic,
+      payload: branch.payload,
+      value,
+    };
+  }
+  return { key: null, label: '', topic: '', payload: '', value };
+}
+
+function evaluateConditionCard(card, cfg, payload) {
+  const matched = conditionMatches(cfg, payload);
+  const signature = conditionSignature(cfg);
+  const mode = conditionMode(cfg);
+
+  const previous = conditionStates.get(card.id);
+  const previousValid = !!previous && previous.signature === signature;
+  let publishedKey = previousValid ? previous.publishedKey : null;
+
+  let published = false;
+  let error = '';
+  const shouldPublish =
+    matched.key !== null &&
+    matched.topic &&
+    (mode === 'always' || matched.key !== publishedKey);
+
+  if (shouldPublish) {
+    if (!mqttClient || !mqttClient.connected) {
+      error = 'MQTT 未连接，条件触发消息未发送';
+    } else {
+      try {
+        mqttClient.publish(matched.topic, matched.payload, { qos: 0, retain: false }, (err) => {
+          if (err) console.error(`[condition] 发布失败 ${matched.topic}: ${err.message}`);
+        });
+        published = true;
+        publishedKey = matched.key;
+        console.log(
+          `[condition] ${card.title || card.id} 命中 ${matched.label}，发送 ${matched.topic}: ${matched.payload}`
+        );
+      } catch (err) {
+        error = '条件触发消息发送失败：' + err.message;
+      }
+    }
+  }
+
+  conditionStates.set(card.id, {
+    signature,
+    key: matched.key,
+    publishedKey,
+    label: matched.label,
+    value: matched.value,
+    topic: matched.topic,
+    payload: matched.payload,
+    published,
+    error,
+  });
+
+  io.emit('condition:state', {
+    id: card.id,
+    value: matched.value,
+    matched: matched.key,
+    label: matched.label,
+    topic: matched.topic,
+    payload: matched.payload,
+    published,
+    error,
+  });
+}
+
+function evaluateConditionCards(topic, payload) {
+  for (const card of conditionCards()) {
+    const cfg = conditionConfigOf(card);
+    const filter = String(cfg.topic || '').trim();
+    if (!filter || !topicMatches(filter, topic)) continue;
+    evaluateConditionCard(card, cfg, payload);
+  }
+}
+
+function syncConditionStates() {
+  const ids = new Set(conditionCards().map((card) => card.id));
+  for (const id of Array.from(conditionStates.keys())) {
+    if (!ids.has(id)) conditionStates.delete(id);
+  }
+  for (const card of conditionCards()) {
+    const signature = conditionSignature(conditionConfigOf(card));
+    const state = conditionStates.get(card.id);
+    if (state && state.signature !== signature) conditionStates.delete(card.id);
+  }
+}
+
+function findConditionCycle(config) {
+  const nodes = conditionCardsOf(config).map((card) => {
+    const cfg = conditionConfigOf(card);
+    const publishes = conditionBranches(cfg)
+      .map((branch) => branch.topic)
+      .filter(Boolean);
+    return {
+      title: card.title || card.id,
+      subscribe: String(cfg.topic || '').trim(),
+      publishes,
+    };
+  });
+
+  const edges = nodes.map(() => []);
+  for (let from = 0; from < nodes.length; from++) {
+    for (let to = 0; to < nodes.length; to++) {
+      if (!nodes[to].subscribe) continue;
+      if (nodes[from].publishes.some((topic) => topicMatches(nodes[to].subscribe, topic))) {
+        edges[from].push(to);
+      }
+    }
+  }
+
+  const color = new Array(nodes.length).fill(0); // 0 未访问 1 访问中 2 完成
+  const stack = [];
+
+  function visit(index) {
+    color[index] = 1;
+    stack.push(index);
+    for (const next of edges[index]) {
+      if (color[next] === 1) {
+        const cycle = stack.slice(stack.indexOf(next)).map((item) => nodes[item].title);
+        throw new Error('条件卡片存在循环触发：' + cycle.join(' -> ') + ' -> ' + cycle[0]);
+      }
+      if (color[next] === 0) visit(next);
+    }
+    stack.pop();
+    color[index] = 2;
+  }
+
+  for (let index = 0; index < nodes.length; index++) {
+    if (color[index] === 0) visit(index);
+  }
+}
+
 /* ================= 配置接口 ================= */
 
 app.get('/api/config', (req, res) => {
@@ -580,6 +808,13 @@ app.get('/api/config', (req, res) => {
 
 app.put('/api/config', (req, res) => {
   const next = normalizeAppConfig(req.body);
+
+  try {
+    findConditionCycle(next);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+    return;
+  }
 
   try {
     writeConfigFile(next);
@@ -593,6 +828,8 @@ app.put('/api/config', (req, res) => {
   appConfig = next;
   syncCronJobs();
   reconcileCountdowns();
+  syncConditionStates();
+  refreshSubscriptions();
   res.json({ ok: true });
 
   if (mqttChanged) applyMqttConfig(appConfig.mqtt);
@@ -615,6 +852,19 @@ io.on('connection', (socket) => {
     }))
   );
   socket.emit('countdown:states', activeCountdownStates());
+  socket.emit(
+    'condition:states',
+    Array.from(conditionStates, ([id, state]) => ({
+      id,
+      value: state.value,
+      matched: state.key,
+      label: state.label,
+      topic: state.topic,
+      payload: state.payload,
+      published: state.published,
+      error: state.error,
+    }))
+  );
 
   socket.on('mqtt:disconnect', () => {
     disconnectBroker();

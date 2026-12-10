@@ -259,17 +259,43 @@ body {
   --card-text: var(--text);
   --card-muted: var(--muted);
   --track: #e9edf3;
+  --card-inner-border: 1px solid var(--border);
+  --card-inner-radius: 12px;
+  --card-inner-padding: 10px;
 
   display: flex;
   flex-direction: column;
-  min-height: 139px; /* 与滑块卡片自然高度一致 */
+  height: 140px;
   padding: 14px;
   background: var(--card-bg);
   color: var(--card-text);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+  overflow: hidden;
   transition: box-shadow 0.2s, background 0.2s, border-color 0.2s;
+}
+
+.card[data-type="gauge"],
+.card[data-type="line"],
+.card[data-type="joystick"] {
+  height: 220px;
+}
+
+.card[data-type="gauge"] .card-body,
+.card[data-type="line"] .card-body,
+.card[data-type="joystick"] .card-body {
+  justify-content: center;
+}
+
+.card[data-type="gauge"] .gauge {
+  max-width: 180px;
+}
+
+.card[data-type="line"] .line-chart,
+.card[data-type="line"] .line-empty {
+  flex: 1;
+  height: auto;
 }
 
 .card:hover {
@@ -465,6 +491,46 @@ body {
   color: color-mix(in srgb, var(--state-color) 65%, #ffffff);
 }
 
+/* ---------- 条件卡片 ---------- */
+
+.condition-status {
+  min-height: 24px;
+}
+
+.condition-status .status-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.condition-status.is-fired .status-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.condition-status.is-error .status-dot {
+  background: var(--danger);
+}
+
+.condition-status-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--card-muted);
+  word-break: break-word;
+}
+
+.condition-status.is-fired .condition-status-text {
+  color: var(--card-text);
+}
+
+.card[data-type="condition"] .value-row {
+  min-height: 30px;
+}
+
+.card[data-type="condition"] .condition-status {
+  min-height: 22px;
+}
+
 /* ---------- 进度条卡片 ---------- */
 
 .progress-head {
@@ -572,9 +638,9 @@ body {
   justify-content: center;
   width: 100%;
   min-height: 56px;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 12px;
+  padding: var(--card-inner-padding) 14px;
+  border: var(--card-inner-border);
+  border-radius: var(--card-inner-radius);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   color: var(--accent);
   font: inherit;
@@ -620,8 +686,8 @@ body {
 
 .color-swatch {
   height: 52px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: var(--card-inner-border);
+  border-radius: var(--card-inner-radius);
   transition: background 0.15s;
 }
 
@@ -667,6 +733,11 @@ body {
   font-size: 12px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.card[data-type="color"] .color-swatch,
+.card[data-type="color"] .color-input {
+  height: 32px;
 }
 
 /* ---------- 倒计时 / cron 卡片 ---------- */
@@ -724,6 +795,10 @@ body {
 
 .countdown-actions .btn:not(.btn-primary):disabled:hover {
   background: var(--surface);
+}
+
+.card[data-type="countdown"] .countdown-actions .btn {
+  padding: 6px 10px;
 }
 
 .cron-expr {
@@ -854,7 +929,7 @@ body {
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  border: 1px solid var(--border);
+  border: var(--card-inner-border);
   border-radius: 50%;
   background: var(--track);
   cursor: grab;
@@ -978,6 +1053,9 @@ body {
 .line-chart {
   position: relative;
   height: 76px;
+  border: var(--card-inner-border);
+  border-radius: var(--card-inner-radius);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
 }
 
 .line-chart svg {
@@ -1029,7 +1107,10 @@ body {
   display: grid;
   place-items: center;
   height: 76px;
-  padding: 0;
+  padding: var(--card-inner-padding);
+  border: var(--card-inner-border);
+  border-radius: var(--card-inner-radius);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
   color: var(--card-muted);
   font-size: 12px;
   text-align: center;
@@ -1281,6 +1362,47 @@ body.modal-open {
   margin-top: 8px;
   padding: 6px 10px;
   font-size: 12.5px;
+}
+
+.condition-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.condition-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 30px;
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.condition-row [data-part="op"] {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.condition-row [data-part="value"] {
+  grid-column: 2 / 4;
+  grid-row: 1;
+}
+
+.condition-row [data-part="remove"] {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+.condition-row [data-part="topic"] {
+  grid-column: 1 / 3;
+  grid-row: 2;
+}
+
+.condition-row [data-part="payload"] {
+  grid-column: 3 / 5;
+  grid-row: 2;
 }
 
 .check-wrap {

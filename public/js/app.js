@@ -151,6 +151,7 @@ const TYPE_ICON = {
   color: 'palette',
   countdown: 'timer',
   cron: 'calendar',
+  condition: 'zap',
 };
 
 /* ================= 卡片类型 ================= */
@@ -315,6 +316,47 @@ const CARD_TYPES = {
       },
       { key: 'topic', label: '发布主题', type: 'text', placeholder: '例如 device/cron', required: true },
       { key: 'payload', label: '发送负载', type: 'text', placeholder: '1' },
+    ],
+  },
+  condition: {
+    name: '条件卡片',
+    color: '#0d9488',
+    defaults: {
+      title: '条件',
+      accent: '#0d9488',
+      config: {
+        topic: '',
+        branches: [{ op: '>=', value: '', topic: '', payload: '1' }],
+        mode: 'change',
+      },
+    },
+    fields: [
+      {
+        key: 'topic',
+        label: '订阅主题',
+        type: 'text',
+        placeholder: '例如 sensor/temperature',
+        required: true,
+      },
+      {
+        key: 'branches',
+        label: '条件',
+        type: 'condition-branches',
+        hint: '从上到下匹配第一个命中的条件；数值比较，== 和 != 也可比较文本。全部不命中时不发送。',
+      },
+      {
+        key: 'mode',
+        label: '发送模式',
+        type: 'select',
+        options: [
+          { value: 'change', label: '仅命中变化时发送' },
+          { value: 'always', label: '每次命中都发送' },
+        ],
+        hints: {
+          change: '仅在命中的条件发生变化时发送，持续命中同一条件不会重复发送；全部条件不命中时不发送。',
+          always: '每条消息到达后，只要命中条件就发送，发送频率与消息频率一致。',
+        },
+      },
     ],
   },
   slider: {
@@ -634,6 +676,7 @@ const lastValues = new Map(); // topic -> { payload, seq }
 const rangeValues = new Map(); // card.id -> { low, high }
 const countdownStates = new Map(); // card.id -> { running, endsAt, done, stopped, error }
 const cronStates = new Map(); // card.id -> { valid, error }
+const conditionStates = new Map(); // card.id -> { value, matched, label, topic, payload, published, error }
 const draggingCards = new Set(); // 正在拖动或交互的卡片 id
 const bodyRefs = new Map(); // card.id -> body DOM
 let msgSeq = 0;
@@ -686,6 +729,28 @@ function normalizeCardConfig(type, rawConfig) {
   if (type === 'cron') {
     cfg.schedule = String(cfg.schedule || '').trim();
     cfg.enabled = cfg.enabled !== false;
+  }
+
+  if (type === 'condition') {
+    const ops = ['>', '>=', '<', '<=', '==', '!='];
+    const branches = Array.isArray(raw.branches) ? raw.branches : cfg.branches;
+    cfg.branches = (Array.isArray(branches) ? branches : [])
+      .filter(
+        (branch) => branch && typeof branch === 'object' && ops.includes(String(branch.op || ''))
+      )
+      .map((branch) => ({
+        op: String(branch.op),
+        value: String(branch.value === undefined || branch.value === null ? '' : branch.value).trim(),
+        topic: String(branch.topic || '').trim(),
+        payload: branch.payload === undefined || branch.payload === null ? '' : String(branch.payload),
+      }));
+    if (!cfg.branches.length) {
+      cfg.branches = [{ op: '>=', value: '', topic: '', payload: '1' }];
+    }
+    cfg.mode = cfg.mode === 'always' ? 'always' : 'change';
+    delete cfg.elseTopic;
+    delete cfg.elsePayload;
+    delete cfg.cooldown;
   }
 
   if (type === 'gauge') {
@@ -891,6 +956,7 @@ function subscribeTopicsOf(card) {
     case 'status':
     case 'gauge':
     case 'line':
+    case 'condition':
       if (String(c.topic || '').trim()) out.push(String(c.topic).trim());
       break;
     case 'toggle': {
@@ -1039,6 +1105,7 @@ function bindGridDrag() {
 function buildCard(card) {
   const root = el('article', 'card');
   root.dataset.id = card.id;
+  root.dataset.type = card.type;
   root.style.setProperty('--accent', card.accent);
 
   if (card.type === 'button') {
@@ -1471,6 +1538,36 @@ function renderBody(card, body) {
 
       control.append(status, sw);
       body.append(expr, control);
+      break;
+    }
+
+    case 'condition': {
+      const state = conditionStates.get(card.id);
+      const valueRow = el('div', 'value-row');
+      valueRow.append(el('span', 'value', state && state.value !== '' ? state.value : '--'));
+      body.append(valueRow);
+
+      let text = '等待数据';
+      let statusClass = '';
+      if (state) {
+        if (state.error) {
+          text = state.error;
+          statusClass = ' is-error';
+        } else if (state.matched === null) {
+          text = '未命中条件';
+          statusClass = ' is-off';
+        } else {
+          text = state.label || (state.matched === 'else' ? 'else' : '已命中');
+          if (state.topic) {
+            text += ' -> ' + state.topic + (state.payload !== '' ? ': ' + state.payload : '');
+          }
+          statusClass = ' is-fired';
+        }
+      }
+
+      const row = el('div', 'status-row condition-status' + statusClass);
+      row.append(el('span', 'status-dot'), el('span', 'condition-status-text', text));
+      body.append(row);
       break;
     }
 
@@ -2158,8 +2255,8 @@ function renderBody(card, body) {
 
       const width = 240;
       const height = 90;
-      const padX = 6;
-      const padY = 8;
+      const padX = 10;
+      const padY = 10;
       let minV = Math.min(...history);
       let maxV = Math.max(...history);
       if (maxV === minV) {
@@ -2220,6 +2317,9 @@ function renderBody(card, body) {
       function updateHover(event) {
         const rect = svg.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
+        const chartRect = chart.getBoundingClientRect();
+        const offsetX = rect.left - chartRect.left - chart.clientLeft;
+        const offsetY = rect.top - chartRect.top - chart.clientTop;
         const scaleX = rect.width / width;
         const scaleY = rect.height / height;
         const plotLeft = padX * scaleX;
@@ -2244,8 +2344,8 @@ function renderBody(card, body) {
         tooltip.textContent = formatNumber(pointValue, c.decimals) + (c.unit ? ' ' + c.unit : '');
         tooltip.hidden = false;
         const tipX = Math.min(Math.max(x * scaleX, 30), rect.width - 30);
-        tooltip.style.left = tipX + 'px';
-        tooltip.style.top = y * scaleY + 'px';
+        tooltip.style.left = offsetX + tipX + 'px';
+        tooltip.style.top = offsetY + y * scaleY + 'px';
       }
 
       svg.addEventListener('pointermove', updateHover);
@@ -2396,6 +2496,36 @@ socket.on('countdown:states', (list) => {
   }
 });
 
+socket.on('condition:state', (data) => {
+  if (!data || typeof data.id !== 'string' || !data.id) return;
+  applyConditionState(data);
+  const card = cards.find((item) => item.id === data.id);
+  if (card && card.type === 'condition') renderBodyOf(card);
+});
+
+socket.on('condition:states', (list) => {
+  conditionStates.clear();
+  for (const item of Array.isArray(list) ? list : []) {
+    if (!item || typeof item.id !== 'string' || !item.id) continue;
+    applyConditionState(item);
+  }
+  for (const card of cards) {
+    if (card.type === 'condition') renderBodyOf(card);
+  }
+});
+
+function applyConditionState(data) {
+  conditionStates.set(data.id, {
+    value: String(data.value === undefined || data.value === null ? '' : data.value),
+    matched: data.matched === undefined || data.matched === null ? null : String(data.matched),
+    label: String(data.label || ''),
+    topic: String(data.topic || ''),
+    payload: data.payload === undefined || data.payload === null ? '' : String(data.payload),
+    published: !!data.published,
+    error: String(data.error || ''),
+  });
+}
+
 /* ================= 添加菜单 ================= */
 
 function buildAddMenu() {
@@ -2492,6 +2622,10 @@ function buildField(field, value) {
     return buildStatusStatesField(field, Array.isArray(value) ? value : []);
   }
 
+  if (field.type === 'condition-branches') {
+    return buildConditionBranchesField(field, Array.isArray(value) ? value : []);
+  }
+
   if (field.type === 'checkbox') {
     const wrap = el('div', 'check-wrap');
     const check = el('label', 'check-field');
@@ -2534,7 +2668,15 @@ function buildField(field, value) {
   input.dataset.key = field.key;
 
   wrap.append(label, input);
-  if (field.hint) wrap.append(el('small', '', field.hint));
+  if (field.hints) {
+    const hint = el('small', '', field.hints[input.value] || '');
+    input.addEventListener('change', () => {
+      hint.textContent = field.hints[input.value] || '';
+    });
+    wrap.append(hint);
+  } else if (field.hint) {
+    wrap.append(el('small', '', field.hint));
+  }
   return wrap;
 }
 
@@ -2596,6 +2738,82 @@ function readStatusStates() {
     states.push({ values, label, color });
   }
   return states;
+}
+
+const CONDITION_OPERATORS = ['>', '>=', '<', '<=', '==', '!='];
+
+function buildConditionBranchesField(field, branches) {
+  const wrap = el('div', 'field');
+  wrap.append(el('label', '', field.label));
+
+  const list = el('div', 'condition-list');
+
+  function addRow(branch) {
+    const row = el('div', 'condition-row');
+
+    const op = document.createElement('select');
+    for (const value of CONDITION_OPERATORS) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      op.append(option);
+    }
+    op.value = CONDITION_OPERATORS.includes(branch.op) ? branch.op : '>=';
+    op.dataset.part = 'op';
+    op.title = '比较操作符';
+
+    const value = document.createElement('input');
+    value.type = 'text';
+    value.placeholder = '比较值';
+    value.value = branch.value === undefined || branch.value === null ? '' : String(branch.value);
+    value.dataset.part = 'value';
+
+    const topic = document.createElement('input');
+    topic.type = 'text';
+    topic.placeholder = '发布主题';
+    topic.value = branch.topic === undefined || branch.topic === null ? '' : String(branch.topic);
+    topic.dataset.part = 'topic';
+
+    const payload = document.createElement('input');
+    payload.type = 'text';
+    payload.placeholder = '发送负载';
+    payload.value =
+      branch.payload === undefined || branch.payload === null ? '' : String(branch.payload);
+    payload.dataset.part = 'payload';
+
+    const remove = el('button', 'state-remove', '×');
+    remove.type = 'button';
+    remove.title = '删除该条件';
+    remove.dataset.part = 'remove';
+    remove.addEventListener('click', () => row.remove());
+
+    row.append(op, value, topic, payload, remove);
+    list.append(row);
+  }
+
+  for (const branch of branches) addRow(branch);
+
+  const add = el('button', 'btn state-add', '添加条件');
+  add.type = 'button';
+  add.addEventListener('click', () => addRow({ op: '>=', value: '', topic: '', payload: '' }));
+
+  wrap.append(list, add);
+  if (field.hint) wrap.append(el('small', '', field.hint));
+  return wrap;
+}
+
+function readConditionBranches() {
+  const rows = document.querySelectorAll('#cf-fields .condition-row');
+  const branches = [];
+  for (const row of rows) {
+    const op = row.querySelector('[data-part="op"]').value;
+    const value = row.querySelector('[data-part="value"]').value.trim();
+    const topic = row.querySelector('[data-part="topic"]').value.trim();
+    const payload = row.querySelector('[data-part="payload"]').value.trim();
+    if (!value && !topic && !payload) continue;
+    branches.push({ op, value, topic, payload });
+  }
+  return branches;
 }
 
 function buildAccentPicker(current) {
@@ -2677,6 +2895,10 @@ function bindCardForm() {
         cfg[field.key] = readStatusStates();
         continue;
       }
+      if (field.type === 'condition-branches') {
+        cfg[field.key] = readConditionBranches();
+        continue;
+      }
       const input = $('#cf-fields [data-key="' + field.key + '"]');
       if (!input) continue;
       if (field.type === 'checkbox') {
@@ -2701,6 +2923,7 @@ function bindCardForm() {
     const saved = await persistConfig();
     if (!saved) return;
 
+    if (card.type === 'condition') conditionStates.delete(card.id);
     renderGrid();
     syncSubscriptions();
     closeModal($('#card-dialog'));
@@ -2711,6 +2934,7 @@ function bindCardForm() {
     if (index < 0) return;
     const removed = cards[index];
     cards.splice(index, 1);
+    conditionStates.delete(removed.id);
 
     const saved = await persistConfig();
     if (!saved) {
