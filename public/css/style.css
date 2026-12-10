@@ -681,11 +681,13 @@ body {
 
 .color-picker {
   position: relative;
-  width: 100%;
+  width: 48px;
+  height: 48px;
+  flex: none;
 }
 
 .color-swatch {
-  height: 52px;
+  height: 100%;
   border: var(--card-inner-border);
   border-radius: var(--card-inner-radius);
   transition: background 0.15s;
@@ -696,14 +698,14 @@ body {
   top: 0;
   left: 0;
   width: 100%;
-  height: 52px;
+  height: 100%;
   padding: 0;
   border: 0;
   opacity: 0;
   cursor: pointer;
 }
 
-.color-picker:focus-within .color-swatch {
+.color-picker:has(.color-input:focus-visible) .color-swatch {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -723,8 +725,52 @@ body {
 .color-w {
   flex: 1;
   min-width: 0;
-  accent-color: var(--accent);
+  height: 16px;
+  border-radius: 999px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 8px;
+  -webkit-appearance: none;
+  appearance: none;
   cursor: pointer;
+}
+
+.color-w:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.color-w::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.color-w::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -4px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.color-w::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.color-w::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .color-w-value {
@@ -735,9 +781,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.card[data-type="color"] .color-swatch,
-.card[data-type="color"] .color-input {
-  height: 32px;
+.card[data-type="color"] .card-body {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.card[data-type="color"] .color-w-row {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ---------- 倒计时 / cron 卡片 ---------- */
@@ -1550,6 +1602,11 @@ input[type="color"].swatch {
 
   .card-grip {
     display: none;
+  }
+
+  .card[data-type="color"] .color-picker {
+    width: 40px;
+    height: 40px;
   }
 
   .line-chart,

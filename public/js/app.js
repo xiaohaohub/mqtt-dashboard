@@ -479,7 +479,7 @@ const CARD_TYPES = {
     defaults: {
       title: '颜色',
       accent: '#a855f7',
-      config: { topic: '', stateTopic: '', lastColor: '#3b82f6', lastW: 0 },
+      config: { topic: '', stateTopic: '', lastColor: '#3b82f6', lastW: 128 },
     },
     fields: [
       {
@@ -628,6 +628,12 @@ function rgbToHex(r, g, b) {
       .map((value) => clamp(value).toString(16).padStart(2, '0'))
       .join('')
   );
+}
+
+function mixRgbWithWhite(rgb, w) {
+  const ratio = Math.min(255, Math.max(0, Math.round(Number(w) || 0))) / 255;
+  const mix = (value) => Math.round(value + (255 - value) * ratio);
+  return { r: mix(rgb.r), g: mix(rgb.g), b: mix(rgb.b) };
 }
 
 function parseRgbw(value) {
@@ -2070,8 +2076,9 @@ function renderBody(card, body) {
       const feedback = parseRgbw(stateRaw);
 
       const lastColor = parseColor(c.lastColor) || '#3b82f6';
-      let lastW = c.lastW !== undefined && c.lastW !== null && c.lastW !== '' ? Number(c.lastW) : 0;
-      if (!Number.isFinite(lastW)) lastW = 0;
+      let lastW =
+        c.lastW !== undefined && c.lastW !== null && c.lastW !== '' ? Number(c.lastW) : 128;
+      if (!Number.isFinite(lastW)) lastW = 128;
       lastW = Math.min(255, Math.max(0, Math.round(lastW)));
 
       let color = lastColor;
@@ -2083,7 +2090,6 @@ function renderBody(card, body) {
 
       const picker = el('div', 'color-picker');
       const swatch = el('div', 'color-swatch');
-      swatch.style.background = color;
 
       const colorInput = document.createElement('input');
       colorInput.type = 'color';
@@ -2106,6 +2112,16 @@ function renderBody(card, body) {
 
       picker.append(swatch, colorInput);
       body.append(picker, wRow);
+
+      function previewColor() {
+        const hex = parseColor(colorInput.value) || color;
+        const rgb = hexToRgb(hex);
+        const currentW = Math.min(255, Math.max(0, Math.round(Number(wInput.value) || 0)));
+        if (!rgb) return;
+        const mixed = mixRgbWithWhite(rgb, currentW);
+        swatch.style.background = rgbToHex(mixed.r, mixed.g, mixed.b);
+        wInput.style.backgroundImage = 'linear-gradient(to right, ' + hex + ', #ffffff)';
+      }
 
       function publishCurrent() {
         const hex = parseColor(colorInput.value) || color;
@@ -2137,16 +2153,18 @@ function renderBody(card, body) {
       colorInput.addEventListener('blur', () => {
         draggingCards.delete(card.id);
       });
+      colorInput.addEventListener('input', previewColor);
       colorInput.addEventListener('change', () => {
         draggingCards.delete(card.id);
         const next = parseColor(colorInput.value) || color;
         colorInput.value = next;
-        swatch.style.background = next;
+        previewColor();
         publishCurrent();
       });
 
       wInput.addEventListener('input', () => {
         wValue.textContent = wInput.value;
+        previewColor();
       });
       wInput.addEventListener('pointerdown', () => {
         draggingCards.add(card.id);
@@ -2157,12 +2175,14 @@ function renderBody(card, body) {
       wInput.addEventListener('change', () => {
         draggingCards.delete(card.id);
         wValue.textContent = wInput.value;
+        previewColor();
         publishCurrent();
       });
       wInput.addEventListener('blur', () => {
         draggingCards.delete(card.id);
       });
 
+      previewColor();
       break;
     }
 
