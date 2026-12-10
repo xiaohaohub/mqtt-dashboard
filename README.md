@@ -2,7 +2,7 @@
 
 MQTT Dashboard 是一个基于 Node.js 的 MQTT 网页仪表盘。服务端通过 mqtt.js 连接 MQTT 服务器，浏览器通过 Socket.IO 与服务端通信；页面上可添加卡片，订阅主题显示数据或向主题发布负载。卡片布局与 MQTT 配置保存在服务端 `config.json`。
 
-![MQTT Dashboard](./assets/MQTT Dashboard.png)
+![MQTT_ Dashboard](./assets/MQTT_ Dashboard.png)
 
 ## 一、功能
 
