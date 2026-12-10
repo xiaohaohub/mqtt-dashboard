@@ -702,6 +702,7 @@ function loadJSON(key, fallback) {
 
 let cards = [];
 let mqttCfg = defaultMqttConfig();
+let dialogAuthEnabled = false;
 let appTheme = 'light';
 
 const lastValues = new Map(); // topic -> { payload, seq }
@@ -3145,6 +3146,17 @@ function openMqttDialog() {
   $('#mf-client').value = mqttCfg.clientId || '';
   updateClientIdMode();
 
+  dialogAuthEnabled = false;
+  $('#mf-auth-enabled').checked = false;
+  $('#mf-auth-password').value = '';
+  fetch('/api/auth/status', { cache: 'no-store' })
+    .then((res) => res.json())
+    .then((data) => {
+      dialogAuthEnabled = !!(data && data.enabled);
+      $('#mf-auth-enabled').checked = dialogAuthEnabled;
+    })
+    .catch(() => {});
+
   openModal($('#mqtt-dialog'));
 }
 
@@ -3187,7 +3199,32 @@ function bindMqttForm() {
     };
 
     const saved = await persistConfig();
-    if (saved) closeModal($('#mqtt-dialog'));
+    if (!saved) return;
+
+    const authEnabled = $('#mf-auth-enabled').checked;
+    const authPassword = $('#mf-auth-password').value;
+    const authChanged = authEnabled !== dialogAuthEnabled || authPassword !== '';
+
+    if (!authChanged) {
+      closeModal($('#mqtt-dialog'));
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: authEnabled, password: authPassword }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        toast((data && data.error) || '访问密码保存失败', true);
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      toast('访问密码保存失败：' + err.message, true);
+    }
   });
 
   $('#mqtt-disconnect').addEventListener('click', () => {
@@ -3211,8 +3248,31 @@ function startApp() {
   if (appStarted) return;
   appStarted = true;
   closeModal($('#auth-dialog'));
+  updateLogoutButton();
   socket.connect();
   init();
+}
+
+function updateLogoutButton() {
+  fetch('/api/auth/status', { cache: 'no-store' })
+    .then((res) => res.json())
+    .then((data) => {
+      $('#btn-logout').hidden = !(data && data.enabled);
+    })
+    .catch(() => {
+      $('#btn-logout').hidden = true;
+    });
+}
+
+function bindLogout() {
+  $('#btn-logout').addEventListener('click', async () => {
+    try {
+      await fetch('/api/logout', { method: 'POST' });
+    } catch (_) {
+      // 忽略网络错误，仍然回到登录界面
+    }
+    window.location.reload();
+  });
 }
 
 function bindAuthForm() {
@@ -3235,47 +3295,6 @@ function bindAuthForm() {
       startApp();
     } catch (err) {
       errorNode.textContent = '登录失败：' + err.message;
-      errorNode.hidden = false;
-    }
-  });
-}
-
-function openPasswordDialog() {
-  $('#password-error').hidden = true;
-  $('#password-new').value = '';
-  fetch('/api/auth/status', { cache: 'no-store' })
-    .then((res) => res.json())
-    .then((data) => {
-      $('#password-enabled').checked = !!(data && data.enabled);
-    })
-    .catch(() => {});
-  openModal($('#password-dialog'));
-}
-
-function bindPasswordForm() {
-  $('#btn-auth').addEventListener('click', openPasswordDialog);
-  $('#password-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const errorNode = $('#password-error');
-    errorNode.hidden = true;
-    try {
-      const res = await fetch('/api/auth', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          enabled: $('#password-enabled').checked,
-          password: $('#password-new').value,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data || !data.ok) {
-        errorNode.textContent = (data && data.error) || '保存失败';
-        errorNode.hidden = false;
-        return;
-      }
-      window.location.reload();
-    } catch (err) {
-      errorNode.textContent = '保存失败：' + err.message;
       errorNode.hidden = false;
     }
   });
@@ -3369,5 +3388,5 @@ function init() {
 }
 
 bindAuthForm();
-bindPasswordForm();
+bindLogout();
 bootstrap();

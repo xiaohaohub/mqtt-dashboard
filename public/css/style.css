@@ -134,6 +134,10 @@ body {
   white-space: nowrap;
 }
 
+.btn[hidden] {
+  display: none;
+}
+
 .btn:hover {
   background: var(--hover);
 }

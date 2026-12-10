@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MQTT Dashboard</title>
-  <link rel="stylesheet" href="css/style.css?v=50">
+  <link rel="stylesheet" href="css/style.css?v=51">
 </head>
 <body>
   <header class="topbar">
@@ -33,10 +33,11 @@
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </svg>
       </button>
-      <button class="btn btn-icon" id="btn-auth" type="button" title="访问密码设置" aria-label="访问密码设置">
+      <button class="btn btn-icon" id="btn-logout" type="button" title="退出登录" aria-label="退出登录" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="4" y="10" width="16" height="11" rx="2"/>
-          <path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+          <polyline points="16 17 21 12 16 7"/>
+          <line x1="21" y1="12" x2="9" y2="12"/>
         </svg>
       </button>
     </div>
@@ -75,7 +76,7 @@
     <div class="modal-mask"></div>
     <form id="mqtt-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="mqtt-dialog-title" tabindex="-1">
       <header class="dialog-head">
-        <h2 id="mqtt-dialog-title">MQTT 服务器</h2>
+        <h2 id="mqtt-dialog-title">设置</h2>
         <button type="button" class="btn-close" data-close title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
@@ -122,6 +123,18 @@
             <label for="mf-client">固定 Client ID</label>
             <input id="mf-client" type="text" placeholder="例如 my-device-001">
           </div>
+        </div>
+        <div class="field">
+          <label>访问密码</label>
+          <div class="check-wrap">
+            <label class="check-field"><input type="checkbox" id="mf-auth-enabled"> 启用密码</label>
+            <small>启用后打开页面需要输入密码。</small>
+          </div>
+        </div>
+        <div class="field">
+          <label for="mf-auth-password">新密码</label>
+          <input id="mf-auth-password" type="password" autocomplete="new-password" placeholder="留空保留原密码">
+          <small>密码以明文保存在 config.json。</small>
         </div>
         <div class="field">
           <small>由 Node 服务端与 MQTT 服务器保持连接，浏览器不直接连接 Broker。随机模式连接时由服务端生成 mqtt-dashboard-随机数；配置保存在服务端 config.json。</small>
@@ -171,38 +184,7 @@
     </form>
   </div>
 
-  <div class="modal" id="password-dialog" hidden>
-    <div class="modal-mask"></div>
-    <form id="password-form" class="dialog" role="dialog" aria-modal="true" aria-labelledby="password-dialog-title" tabindex="-1">
-      <header class="dialog-head">
-        <h2 id="password-dialog-title">访问密码设置</h2>
-        <button type="button" class="btn-close" data-close title="关闭">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-          </svg>
-        </button>
-      </header>
-      <div class="dialog-body">
-        <div class="check-wrap">
-          <label class="check-field"><input type="checkbox" id="password-enabled"> 启用密码</label>
-          <small>启用后打开页面需要输入密码。</small>
-        </div>
-        <div class="field">
-          <label for="password-new">新密码</label>
-          <input id="password-new" type="password" autocomplete="new-password" placeholder="留空保留原密码">
-          <small>密码以明文保存在 config.json。</small>
-        </div>
-        <p class="auth-error" id="password-error" hidden></p>
-      </div>
-      <footer class="dialog-foot">
-        <span class="spacer"></span>
-        <button type="button" class="btn" data-close>取消</button>
-        <button type="submit" class="btn btn-primary">保存</button>
-      </footer>
-    </form>
-  </div>
-
   <script src="/socket.io/socket.io.js"></script>
-  <script src="js/app.js?v=50"></script>
+  <script src="js/app.js?v=51"></script>
 </body>
 </html>
