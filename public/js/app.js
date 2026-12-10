@@ -152,6 +152,7 @@ const TYPE_ICON = {
   countdown: 'timer',
   cron: 'calendar',
   condition: 'zap',
+  send: 'zap',
 };
 
 /* ================= 卡片类型 ================= */
@@ -268,6 +269,16 @@ const CARD_TYPES = {
       },
     ],
   },
+  send: {
+    name: '发送卡片',
+    color: '#059669',
+    defaults: {
+      title: '发送',
+      accent: '#059669',
+      config: { lastTopic: '', lastPayload: '' },
+    },
+    fields: [],
+  },
   countdown: {
     name: '倒计时卡片',
     color: '#0891b2',
@@ -327,6 +338,7 @@ const CARD_TYPES = {
       config: {
         topic: '',
         branches: [{ op: '>=', value: '', topic: '', payload: '1' }],
+        relation: 'priority',
         mode: 'change',
       },
     },
@@ -342,7 +354,21 @@ const CARD_TYPES = {
         key: 'branches',
         label: '条件',
         type: 'condition-branches',
-        hint: '从上到下匹配第一个命中的条件；数值比较，== 和 != 也可比较文本。全部不命中时不发送。',
+        hint: '按操作符与比较值判断；数值比较，== 和 != 也可比较文本。多条条件的执行方式由「规则关系」决定。',
+      },
+      {
+        key: 'relation',
+        label: '规则关系',
+        type: 'select',
+        options: [
+          { value: 'priority', label: '互斥触发（只发送优先级最高的一条）' },
+          { value: 'any', label: '独立触发（所有命中的条件都发送）' },
+        ],
+        hints: {
+          priority:
+            '多个条件按优先级互斥执行，只发送一条；列表越靠后的条件优先级越高，可用上移、下移调整顺序。',
+          any: '每个条件独立判断，命中的条件都发送；适合一条消息需要同时通知多个主题。',
+        },
       },
       {
         key: 'mode',
@@ -737,6 +763,12 @@ function normalizeCardConfig(type, rawConfig) {
     cfg.enabled = cfg.enabled !== false;
   }
 
+  if (type === 'send') {
+    cfg.lastTopic = String(cfg.lastTopic || '').trim();
+    cfg.lastPayload =
+      cfg.lastPayload === undefined || cfg.lastPayload === null ? '' : String(cfg.lastPayload);
+  }
+
   if (type === 'condition') {
     const ops = ['>', '>=', '<', '<=', '==', '!='];
     const branches = Array.isArray(raw.branches) ? raw.branches : cfg.branches;
@@ -753,6 +785,7 @@ function normalizeCardConfig(type, rawConfig) {
     if (!cfg.branches.length) {
       cfg.branches = [{ op: '>=', value: '', topic: '', payload: '1' }];
     }
+    cfg.relation = cfg.relation === 'any' ? 'any' : 'priority';
     cfg.mode = cfg.mode === 'always' ? 'always' : 'change';
     delete cfg.elseTopic;
     delete cfg.elsePayload;
@@ -1404,6 +1437,68 @@ function renderBody(card, body) {
       break;
     }
 
+    case 'send': {
+      const row = el('div', 'send-row');
+      const topicInput = document.createElement('input');
+      topicInput.type = 'text';
+      topicInput.className = 'send-topic';
+      topicInput.placeholder = '主题';
+      topicInput.value = String(c.lastTopic || '');
+      topicInput.setAttribute('aria-label', '发布主题');
+
+      const payloadInput = document.createElement('input');
+      payloadInput.type = 'text';
+      payloadInput.className = 'send-payload';
+      payloadInput.placeholder = '负载';
+      payloadInput.value =
+        c.lastPayload === undefined || c.lastPayload === null ? '' : String(c.lastPayload);
+      payloadInput.setAttribute('aria-label', '发布负载');
+
+      const button = el('button', 'send-button', '发送');
+      button.type = 'button';
+
+      function persistInputs() {
+        c.lastTopic = topicInput.value.trim();
+        c.lastPayload = payloadInput.value;
+        saveCards();
+      }
+
+      function sendNow() {
+        const topic = topicInput.value.trim();
+        if (!topic) {
+          toast('请填写发布主题', true);
+          topicInput.focus();
+          return;
+        }
+        c.lastTopic = topic;
+        c.lastPayload = payloadInput.value;
+        saveCards();
+        publish(topic, payloadInput.value, false, (ok, error) => {
+          if (!ok) toast('发布失败：' + (error || '未知错误'), true);
+        });
+      }
+
+      topicInput.addEventListener('change', persistInputs);
+      payloadInput.addEventListener('change', persistInputs);
+      topicInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          sendNow();
+        }
+      });
+      payloadInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          sendNow();
+        }
+      });
+      button.addEventListener('click', sendNow);
+
+      row.append(topicInput, payloadInput, button);
+      body.append(row);
+      break;
+    }
+
     case 'countdown': {
       const duration = countdownSeconds(c.duration);
       const state = countdownStates.get(card.id);
@@ -1549,31 +1644,56 @@ function renderBody(card, body) {
 
     case 'condition': {
       const state = conditionStates.get(card.id);
-      const valueRow = el('div', 'value-row');
-      valueRow.append(el('span', 'value', state && state.value !== '' ? state.value : '--'));
-      body.append(valueRow);
+      const valueText = state && state.value !== '' ? state.value : '--';
+      const matches = state && Array.isArray(state.matches) ? state.matches : [];
+      const relation = state && state.relation === 'any' ? 'any' : 'priority';
+      const selected =
+        relation === 'priority' && state && state.selectedKey
+          ? matches.find((match) => match.key === state.selectedKey) || null
+          : null;
+      const firedMatches = relation === 'priority' ? (selected ? [selected] : []) : matches;
 
-      let text = '等待数据';
-      let statusClass = '';
-      if (state) {
-        if (state.error) {
-          text = state.error;
-          statusClass = ' is-error';
-        } else if (state.matched === null) {
-          text = '未命中条件';
-          statusClass = ' is-off';
-        } else {
-          text = state.label || (state.matched === 'else' ? 'else' : '已命中');
-          if (state.topic) {
-            text += ' -> ' + state.topic + (state.payload !== '' ? ': ' + state.payload : '');
+      const meta = el('div', 'condition-meta');
+      const relationTag = el(
+        'span',
+        'condition-meta-tag',
+        c.relation === 'any' ? '独立' : '互斥'
+      );
+      relationTag.title = c.relation === 'any' ? '所有命中的条件都发送' : '只发送优先级最高的一条';
+      const modeTag = el('span', 'condition-meta-tag', c.mode === 'always' ? '每次' : '仅变化');
+      modeTag.title = c.mode === 'always' ? '每条消息都发送' : '命中变化时发送';
+      meta.append(relationTag, modeTag);
+
+      const head = el('div', 'condition-head');
+      head.append(el('span', 'value', valueText), meta);
+
+      const tags = el('div', 'condition-tags');
+      const addTag = (text, className, title) => {
+        const tag = el('span', 'condition-badge' + className, text);
+        tag.title = title || text;
+        tags.append(tag);
+      };
+
+      if (!state) {
+        addTag('等待数据', '', '尚未收到消息');
+      } else if (firedMatches.length) {
+        for (const match of firedMatches) {
+          const index = Number(String(match.key).replace(/^b/, ''));
+          const name = Number.isFinite(index) ? '规则' + (index + 1) : '规则';
+          let title = match.label || name;
+          if (match.topic) {
+            title += ' -> ' + match.topic + (match.payload !== '' ? ': ' + match.payload : '');
           }
-          statusClass = ' is-fired';
+          addTag(name, ' is-fired', title);
         }
+        if (state.error) addTag('发送失败', ' is-error', state.error);
+      } else if (state.error) {
+        addTag('发送失败', ' is-error', state.error);
+      } else {
+        addTag('未触发', '', '当前值未命中任何规则');
       }
 
-      const row = el('div', 'status-row condition-status' + statusClass);
-      row.append(el('span', 'status-dot'), el('span', 'condition-status-text', text));
-      body.append(row);
+      body.append(head, tags);
       break;
     }
 
@@ -2451,6 +2571,7 @@ socket.on('mqtt:message', (data) => {
     if (card.type === 'line' && !data.replay && !data.retained) {
       appendLinePoint(card, data.payload);
     }
+    if (card.type === 'condition') continue;
     if (draggingCards.has(card.id)) continue;
     renderBodyOf(card);
   }
@@ -2535,13 +2656,19 @@ socket.on('condition:states', (list) => {
 });
 
 function applyConditionState(data) {
+  const matches = (Array.isArray(data.matches) ? data.matches : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      key: String(item.key || ''),
+      label: String(item.label || ''),
+      topic: String(item.topic || ''),
+      payload: item.payload === undefined || item.payload === null ? '' : String(item.payload),
+    }));
   conditionStates.set(data.id, {
     value: String(data.value === undefined || data.value === null ? '' : data.value),
-    matched: data.matched === undefined || data.matched === null ? null : String(data.matched),
-    label: String(data.label || ''),
-    topic: String(data.topic || ''),
-    payload: data.payload === undefined || data.payload === null ? '' : String(data.payload),
-    published: !!data.published,
+    relation: data.relation === 'any' ? 'any' : 'priority',
+    selectedKey: data.selectedKey ? String(data.selectedKey) : null,
+    matches,
     error: String(data.error || ''),
   });
 }
@@ -2801,13 +2928,31 @@ function buildConditionBranchesField(field, branches) {
       branch.payload === undefined || branch.payload === null ? '' : String(branch.payload);
     payload.dataset.part = 'payload';
 
+    const up = el('button', 'condition-move', '↑');
+    up.type = 'button';
+    up.title = '上移';
+    up.dataset.part = 'up';
+    up.addEventListener('click', () => {
+      const previous = row.previousElementSibling;
+      if (previous) list.insertBefore(row, previous);
+    });
+
+    const down = el('button', 'condition-move', '↓');
+    down.type = 'button';
+    down.title = '下移';
+    down.dataset.part = 'down';
+    down.addEventListener('click', () => {
+      const next = row.nextElementSibling;
+      if (next) list.insertBefore(next, row);
+    });
+
     const remove = el('button', 'state-remove', '×');
     remove.type = 'button';
     remove.title = '删除该条件';
     remove.dataset.part = 'remove';
     remove.addEventListener('click', () => row.remove());
 
-    row.append(op, value, topic, payload, remove);
+    row.append(op, value, topic, payload, up, down, remove);
     list.append(row);
   }
 

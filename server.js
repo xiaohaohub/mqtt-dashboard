@@ -251,8 +251,8 @@ function connectBroker(raw) {
     if (mqttClient !== client) return;
     const text = payload.toString();
     lastMessages.set(topic, text);
-    io.emit('mqtt:message', { topic, payload: text, retained: !!(packet && packet.retain) });
     evaluateConditionCards(topic, text);
+    io.emit('mqtt:message', { topic, payload: text, retained: !!(packet && packet.retain) });
   });
 }
 
@@ -620,10 +620,15 @@ function conditionBranches(cfg) {
   return result;
 }
 
+function conditionRelation(cfg) {
+  return cfg.relation === 'any' ? 'any' : 'priority';
+}
+
 function conditionSignature(cfg) {
   return JSON.stringify({
     topic: String(cfg.topic || '').trim(),
     branches: conditionBranches(cfg),
+    relation: conditionRelation(cfg),
   });
 }
 
@@ -661,75 +666,101 @@ function compareCondition(op, leftText, rightText) {
 function conditionMatches(cfg, payload) {
   const value = String(payload === undefined || payload === null ? '' : payload).trim();
   const branches = conditionBranches(cfg);
+  const matches = [];
   for (let index = 0; index < branches.length; index++) {
     const branch = branches[index];
     if (!compareCondition(branch.op, value, branch.value)) continue;
-    return {
+    matches.push({
       key: 'b' + index,
       label: branch.op + ' ' + branch.value,
       topic: branch.topic,
       payload: branch.payload,
-      value,
-    };
+    });
   }
-  return { key: null, label: '', topic: '', payload: '', value };
+  return { value, matches };
 }
 
 function evaluateConditionCard(card, cfg, payload) {
-  const matched = conditionMatches(cfg, payload);
+  const { value, matches } = conditionMatches(cfg, payload);
   const signature = conditionSignature(cfg);
+  const relation = conditionRelation(cfg);
   const mode = conditionMode(cfg);
 
   const previous = conditionStates.get(card.id);
   const previousValid = !!previous && previous.signature === signature;
-  let publishedKey = previousValid ? previous.publishedKey : null;
+  const publishedKeys = previousValid ? new Set(previous.publishedKeys) : new Set();
 
-  let published = false;
   let error = '';
-  const shouldPublish =
-    matched.key !== null &&
-    matched.topic &&
-    (mode === 'always' || matched.key !== publishedKey);
+  let selectedKey = null;
 
-  if (shouldPublish) {
-    if (!mqttClient || !mqttClient.connected) {
-      error = 'MQTT 未连接，条件触发消息未发送';
-    } else {
+  if (relation === 'priority') {
+    const selected = matches.filter((match) => match.topic).pop() || null;
+    selectedKey = selected ? selected.key : null;
+    const alreadyPublished = !!selected && publishedKeys.has(selected.key);
+    for (const key of Array.from(publishedKeys)) {
+      if (!selected || key !== selected.key) publishedKeys.delete(key);
+    }
+    if (selected && (mode === 'always' || !alreadyPublished)) {
+      if (!mqttClient || !mqttClient.connected) {
+        error = 'MQTT 未连接，条件触发消息未发送';
+      } else {
+        try {
+          mqttClient.publish(selected.topic, selected.payload, { qos: 0, retain: false }, (err) => {
+            if (err) console.error(`[condition] 发布失败 ${selected.topic}: ${err.message}`);
+          });
+          publishedKeys.add(selected.key);
+          console.log(
+            `[condition] ${card.title || card.id} 命中 ${selected.label}，发送 ${selected.topic}: ${selected.payload}`
+          );
+        } catch (err) {
+          error = '条件触发消息发送失败：' + err.message;
+        }
+      }
+    }
+  } else {
+    const matchedKeys = new Set(matches.map((match) => match.key));
+    for (const key of Array.from(publishedKeys)) {
+      if (!matchedKeys.has(key)) publishedKeys.delete(key);
+    }
+
+    for (const match of matches) {
+      if (!match.topic) continue;
+      if (mode === 'change' && publishedKeys.has(match.key)) continue;
+      if (!mqttClient || !mqttClient.connected) {
+        error = 'MQTT 未连接，条件触发消息未发送';
+        break;
+      }
       try {
-        mqttClient.publish(matched.topic, matched.payload, { qos: 0, retain: false }, (err) => {
-          if (err) console.error(`[condition] 发布失败 ${matched.topic}: ${err.message}`);
+        mqttClient.publish(match.topic, match.payload, { qos: 0, retain: false }, (err) => {
+          if (err) console.error(`[condition] 发布失败 ${match.topic}: ${err.message}`);
         });
-        published = true;
-        publishedKey = matched.key;
+        publishedKeys.add(match.key);
         console.log(
-          `[condition] ${card.title || card.id} 命中 ${matched.label}，发送 ${matched.topic}: ${matched.payload}`
+          `[condition] ${card.title || card.id} 命中 ${match.label}，发送 ${match.topic}: ${match.payload}`
         );
       } catch (err) {
         error = '条件触发消息发送失败：' + err.message;
+        break;
       }
     }
   }
 
   conditionStates.set(card.id, {
     signature,
-    key: matched.key,
-    publishedKey,
-    label: matched.label,
-    value: matched.value,
-    topic: matched.topic,
-    payload: matched.payload,
-    published,
+    value,
+    matches,
+    relation,
+    selectedKey,
+    publishedKeys,
     error,
   });
 
   io.emit('condition:state', {
     id: card.id,
-    value: matched.value,
-    matched: matched.key,
-    label: matched.label,
-    topic: matched.topic,
-    payload: matched.payload,
-    published,
+    value,
+    relation,
+    matches,
+    selectedKey,
     error,
   });
 }
@@ -745,13 +776,30 @@ function evaluateConditionCards(topic, payload) {
 
 function syncConditionStates() {
   const ids = new Set(conditionCards().map((card) => card.id));
+  const cleared = [];
   for (const id of Array.from(conditionStates.keys())) {
-    if (!ids.has(id)) conditionStates.delete(id);
+    if (!ids.has(id)) {
+      conditionStates.delete(id);
+      cleared.push(id);
+    }
   }
   for (const card of conditionCards()) {
     const signature = conditionSignature(conditionConfigOf(card));
     const state = conditionStates.get(card.id);
-    if (state && state.signature !== signature) conditionStates.delete(card.id);
+    if (state && state.signature !== signature) {
+      conditionStates.delete(card.id);
+      cleared.push(card.id);
+    }
+  }
+  for (const id of cleared) {
+    io.emit('condition:state', {
+      id,
+      value: '',
+      relation: 'priority',
+      matches: [],
+      selectedKey: null,
+      error: '',
+    });
   }
 }
 
@@ -857,11 +905,9 @@ io.on('connection', (socket) => {
     Array.from(conditionStates, ([id, state]) => ({
       id,
       value: state.value,
-      matched: state.key,
-      label: state.label,
-      topic: state.topic,
-      payload: state.payload,
-      published: state.published,
+      relation: state.relation,
+      matches: state.matches,
+      selectedKey: state.selectedKey,
       error: state.error,
     }))
   );
