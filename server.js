@@ -3,6 +3,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const { Server } = require('socket.io');
 const mqtt = require('mqtt');
@@ -27,6 +28,10 @@ let configFileExists = false;
 function emptyConfig() {
   return {
     theme: 'light',
+    auth: {
+      enabled: false,
+      password: '',
+    },
     mqtt: {
       protocol: 'mqtt',
       host: '',
@@ -52,8 +57,13 @@ function normalizeAppConfig(raw) {
     clientIdMode = clientId.trim() ? 'fixed' : 'random';
   }
   if (clientIdMode === 'fixed' && !clientId.trim()) clientIdMode = 'random';
+  const authRaw = src.auth && typeof src.auth === 'object' ? src.auth : {};
   return {
     theme: src.theme === 'dark' ? 'dark' : 'light',
+    auth: {
+      enabled: authRaw.enabled === true,
+      password: String(authRaw.password || ''),
+    },
     mqtt: {
       protocol,
       host: String(mqttRaw.host || '').trim(),
@@ -848,14 +858,165 @@ function findConditionCycle(config) {
   }
 }
 
-/* ================= 配置接口 ================= */
+/* ================= 访问密码 ================= */
 
-app.get('/api/config', (req, res) => {
-  res.json({ fresh: !configFileExists, config: appConfig });
+const SESSION_COOKIE = 'dash_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const authSessions = new Map();
+const loginAttempts = new Map();
+
+function parseCookies(header) {
+  const cookies = {};
+  if (!header) return cookies;
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    const key = part.slice(0, index).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(part.slice(index + 1).trim());
+    } catch (_) {
+      cookies[key] = part.slice(index + 1).trim();
+    }
+  }
+  return cookies;
+}
+
+function authEnabled() {
+  return !!(appConfig && appConfig.auth && appConfig.auth.enabled);
+}
+
+function isAuthenticated(req) {
+  if (!authEnabled()) return true;
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (!token) return false;
+  const expiresAt = authSessions.get(token);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    authSessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+function requireAuth(req, res, next) {
+  if (isAuthenticated(req)) return next();
+  res.status(401).json({ ok: false, error: '未登录' });
+}
+
+function passwordMatches(input, expected) {
+  const left = Buffer.from(String(input || ''));
+  const right = Buffer.from(String(expected || ''));
+  if (!left.length || left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
+function loginAllowed(ip) {
+  const now = Date.now();
+  let entry = loginAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+    loginAttempts.set(ip, entry);
+  }
+  entry.count += 1;
+  return entry.count <= LOGIN_MAX_ATTEMPTS;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, expiresAt] of authSessions) {
+    if (expiresAt <= now) authSessions.delete(token);
+  }
+}, 10 * 60 * 1000).unref();
+
+app.get('/api/auth/status', (req, res) => {
+  res.json({
+    enabled: authEnabled(),
+    authenticated: isAuthenticated(req),
+  });
 });
 
-app.put('/api/config', (req, res) => {
+app.post('/api/login', (req, res) => {
+  if (!authEnabled()) {
+    res.json({ ok: true });
+    return;
+  }
+  const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (!loginAllowed(ip)) {
+    res.status(429).json({ ok: false, error: '尝试过于频繁，请稍后再试' });
+    return;
+  }
+  const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+  if (!passwordMatches(password, appConfig.auth.password)) {
+    res.status(401).json({ ok: false, error: '密码错误' });
+    return;
+  }
+  loginAttempts.delete(ip);
+  const token = crypto.randomBytes(32).toString('hex');
+  authSessions.set(token, Date.now() + SESSION_TTL_MS);
+  res.setHeader(
+    'Set-Cookie',
+    SESSION_COOKIE +
+      '=' +
+      token +
+      '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' +
+      Math.floor(SESSION_TTL_MS / 1000)
+  );
+  res.json({ ok: true });
+});
+
+app.post('/api/logout', (req, res) => {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (token) authSessions.delete(token);
+  res.setHeader(
+    'Set-Cookie',
+    SESSION_COOKIE + '=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+  );
+  res.json({ ok: true });
+});
+
+app.put('/api/auth', (req, res) => {
+  if (!appConfig.auth) appConfig.auth = { enabled: false, password: '' };
+  if (appConfig.auth.enabled && !isAuthenticated(req)) {
+    res.status(401).json({ ok: false, error: '未登录' });
+    return;
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const enabled = body.enabled === true;
+  const password = typeof body.password === 'string' ? body.password : '';
+  const nextPassword = password || appConfig.auth.password;
+  if (enabled && !nextPassword) {
+    res.status(400).json({ ok: false, error: '启用密码前请先设置密码' });
+    return;
+  }
+  appConfig.auth = { enabled, password: nextPassword };
+  try {
+    writeConfigFile(appConfig);
+  } catch (err) {
+    console.error('[auth] 配置文件写入失败:', err.message);
+    res.status(500).json({ ok: false, error: '配置文件写入失败' });
+    return;
+  }
+  if (password) authSessions.clear();
+  res.json({ ok: true, enabled });
+});
+
+/* ================= 配置接口 ================= */
+
+app.get('/api/config', requireAuth, (req, res) => {
+  res.json({
+    fresh: !configFileExists,
+    config: Object.assign({}, appConfig, {
+      auth: { enabled: appConfig.auth.enabled },
+    }),
+  });
+});
+
+app.put('/api/config', requireAuth, (req, res) => {
   const next = normalizeAppConfig(req.body);
+  next.auth = appConfig.auth;
 
   try {
     findConditionCycle(next);
@@ -886,6 +1047,11 @@ app.put('/api/config', (req, res) => {
 /* ================= 静态文件与 Socket.IO ================= */
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+io.use((socket, next) => {
+  if (isAuthenticated(socket.request)) next();
+  else next(new Error('unauthorized'));
+});
 
 io.on('connection', (socket) => {
   socketTopics.set(socket.id, new Set());

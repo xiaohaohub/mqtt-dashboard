@@ -719,7 +719,7 @@ let selectedIcon = 'tag';
 let lastStatusError = '';
 let toastTimer = null;
 
-const socket = io();
+const socket = io({ autoConnect: false });
 
 function normalizeCardConfig(type, rawConfig) {
   const raw = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
@@ -2559,6 +2559,12 @@ socket.on('connect', () => {
   syncSubscriptions();
 });
 
+socket.on('connect_error', (err) => {
+  if (err && err.message === 'unauthorized') {
+    window.location.reload();
+  }
+});
+
 socket.on('mqtt:status', (data) => {
   setConnStatus(data && data.status, data && data.error);
 });
@@ -3190,6 +3196,105 @@ function bindMqttForm() {
   });
 }
 
+/* ================= 访问密码 ================= */
+
+let appStarted = false;
+
+function openAuthDialog() {
+  $('#auth-error').hidden = true;
+  $('#auth-password').value = '';
+  openModal($('#auth-dialog'));
+  setTimeout(() => $('#auth-password').focus(), 0);
+}
+
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  closeModal($('#auth-dialog'));
+  socket.connect();
+  init();
+}
+
+function bindAuthForm() {
+  $('#auth-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errorNode = $('#auth-error');
+    errorNode.hidden = true;
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: $('#auth-password').value }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        errorNode.textContent = (data && data.error) || '密码错误';
+        errorNode.hidden = false;
+        return;
+      }
+      startApp();
+    } catch (err) {
+      errorNode.textContent = '登录失败：' + err.message;
+      errorNode.hidden = false;
+    }
+  });
+}
+
+function openPasswordDialog() {
+  $('#password-error').hidden = true;
+  $('#password-new').value = '';
+  fetch('/api/auth/status', { cache: 'no-store' })
+    .then((res) => res.json())
+    .then((data) => {
+      $('#password-enabled').checked = !!(data && data.enabled);
+    })
+    .catch(() => {});
+  openModal($('#password-dialog'));
+}
+
+function bindPasswordForm() {
+  $('#btn-auth').addEventListener('click', openPasswordDialog);
+  $('#password-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errorNode = $('#password-error');
+    errorNode.hidden = true;
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: $('#password-enabled').checked,
+          password: $('#password-new').value,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        errorNode.textContent = (data && data.error) || '保存失败';
+        errorNode.hidden = false;
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      errorNode.textContent = '保存失败：' + err.message;
+      errorNode.hidden = false;
+    }
+  });
+}
+
+async function bootstrap() {
+  try {
+    const res = await fetch('/api/auth/status', { cache: 'no-store' });
+    const data = await res.json();
+    if (data && data.enabled && !data.authenticated) {
+      openAuthDialog();
+      return;
+    }
+  } catch (err) {
+    toast('认证状态读取失败：' + err.message, true);
+  }
+  startApp();
+}
+
 /* ================= 初始化 ================= */
 
 function openModal(modal) {
@@ -3216,7 +3321,8 @@ function bindDialogClose() {
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     const modal = document.querySelector('.modal:not([hidden])');
-    if (modal) closeModal(modal);
+    if (!modal || modal.id === 'auth-dialog') return;
+    closeModal(modal);
   });
 }
 
@@ -3262,4 +3368,6 @@ function init() {
   loadServerConfig();
 }
 
-init();
+bindAuthForm();
+bindPasswordForm();
+bootstrap();

@@ -1322,6 +1322,17 @@ body {
   outline: none;
 }
 
+.dialog-narrow {
+  width: min(380px, 100%);
+}
+
+.auth-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 body.modal-open {
   overflow: hidden;
 }

@@ -11,6 +11,7 @@ MQTT Dashboard 是一个基于 Node.js 的 MQTT 网页仪表盘。服务端通�
 - 右上角「添加卡片」按钮选择卡片类型并进入配置
 - 右上角主题按钮切换整页浅色/深色主题，选择结果保存在配置文件
 - 右上角齿轮按钮配置 MQTT 服务器：协议、地址、端口、用户名、密码、Client ID 固定或随机
+- 右上角锁按钮开关访问密码；启用后打开页面先弹出密码浮窗，密码保存在 `config.json`
 - 每张卡片右上角齿轮按钮修改标题、图标、强调色以及主题与负载配置
 - 内置 30 个图标，可为卡片更换
 - 订阅类卡片显示 MQTT 主题最新负载；发布类卡片向主题发送负载
@@ -227,6 +228,10 @@ MQTT 协议版本使用 3.1.1（mqtt.js 默认协议版本），未启用 MQTT 5
 ```json
 {
   "theme": "light",
+  "auth": {
+    "enabled": false,
+    "password": ""
+  },
   "mqtt": {
     "protocol": "mqtt",
     "host": "192.168.1.10",
@@ -257,6 +262,8 @@ MQTT 协议版本使用 3.1.1（mqtt.js 默认协议版本），未启用 MQTT 5
 
 `clientIdMode` 为 `fixed` 或 `random`。`fixed` 使用 `clientId` 的值；`random` 由服务端在连接时生成 `mqtt-dashboard-随机数`，此时 `clientId` 不参与连接。配置中没有 `clientIdMode` 时，按 `clientId` 是否为空推断：有值按固定模式，无值按随机模式。
 
+`auth` 控制访问密码。`enabled` 为 `true` 时，打开页面需要输入 `password`；密码以明文保存在 `config.json`，`GET /api/config` 不会返回密码。登录成功后服务端签发有效期 7 天的 HttpOnly 会话 Cookie，服务重启后会话失效。右上角锁按钮可开启、关闭或修改密码；修改密码会让所有已登录会话失效，关闭密码后页面直接进入。
+
 - 浏览器通过 `GET /api/config` 读取配置，通过 `PUT /api/config` 保存配置
 - 服务启动时读取 `config.json` 并自动连接其中配置的 MQTT 服务器
 - 手动修改 `config.json` 后需要重启服务才能加载
@@ -272,6 +279,7 @@ MQTT 协议版本使用 3.1.1（mqtt.js 默认协议版本），未启用 MQTT 5
 ├── config.json            卡片与 MQTT 配置（第一次保存后自动生成）
 ├── stop-server.bat        停止后台服务脚本
 ├── package.json
+├── CHANGELOG.txt          版本修订记录
 ├── public/
 │   ├── index.html         页面结构、两个弹窗（MQTT 设置、卡片设置）
 │   ├── css/
@@ -300,6 +308,9 @@ MQTT 协议版本使用 3.1.1（mqtt.js 默认协议版本），未启用 MQTT 5
 - cron 使用服务端本地时区，仅支持 5 字段数字规则（分 时 日 月 周），支持 `*`、逗号、范围和 `/` 步长；MQTT 未连接时会跳过当次触发
 - 条件卡片只在收到订阅消息时评估，不会按时间轮询；服务重启后首次收到消息时按首条消息重新判断
 - 条件卡片之间的循环触发会在保存配置时被拒绝；与外部设备或其他程序形成的闭环无法检测
+- 访问密码为单密码共享，登录后拥有全部权限；密码以明文保存在 `config.json`
+- 未启用密码时，任何能访问页面的人都可以设置密码；不要在没有密码的情况下把服务暴露到公网
+- HTTP 访问时会话 Cookie 无法使用 `Secure`，公网部署需要通过 HTTPS 反向代理
 
 ## 九、视觉规范
 
@@ -481,6 +492,7 @@ ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace
 | 元素 | 参数 |
 | --- | --- |
 | 对话框 | 宽度 `min(500px, 100%)`，圆角 `16px`，内容区预留滚动条空间 |
+| 密码浮窗 | 宽度 `min(380px, 100%)`，不可通过遮罩或 Esc 关闭 |
 | 提示条 | 背景 `#1f2937`，错误背景 `#b91c1c`，圆角 `10px`，最大宽度 `320px` |
 | 卡片悬停阴影 | `0 2px 4px rgba(16, 24, 40, 0.05), 0 10px 28px rgba(16, 24, 40, 0.09)` |
 | 过渡时长 | `0.15s` 至 `0.2s` |
