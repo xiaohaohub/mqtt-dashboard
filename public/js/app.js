@@ -256,11 +256,17 @@ const CARD_TYPES = {
     defaults: {
       title: '按钮',
       accent: '#e11d48',
-      config: { topic: '', pressPayload: '1', releasePayload: '0' },
+      config: { topic: '', releaseTopic: '', pressPayload: '1', releasePayload: '0' },
     },
     fields: [
-      { key: 'topic', label: '发布主题', type: 'text', placeholder: '例如 device/button', required: true },
+      { key: 'topic', label: '按下发布主题', type: 'text', placeholder: '例如 device/button', required: true },
       { key: 'pressPayload', label: '按下负载', type: 'text', placeholder: '1' },
+      {
+        key: 'releaseTopic',
+        label: '抬起发布主题（可选）',
+        type: 'text',
+        placeholder: '留空则使用按下发布主题',
+      },
       {
         key: 'releasePayload',
         label: '抬起负载',
@@ -1354,6 +1360,7 @@ function renderBody(card, body) {
 
     case 'button': {
       const topic = String(c.topic || '').trim();
+      const releaseTopic = String(c.releaseTopic || '').trim() || topic;
       const pressPayload =
         c.pressPayload === undefined || c.pressPayload === '' ? '1' : String(c.pressPayload);
       const releasePayload = c.releasePayload === undefined ? '0' : String(c.releasePayload);
@@ -1368,12 +1375,12 @@ function renderBody(card, body) {
 
       let pressed = false;
 
-      function send(payload) {
-        if (!topic) {
+      function send(target, payload) {
+        if (!target) {
           toast('请先在卡片设置中填写发布主题', true);
           return;
         }
-        publish(topic, payload, false, (ok, error) => {
+        publish(target, payload, false, (ok, error) => {
           if (!ok) toast('发布失败：' + (error || '未知错误'), true);
         });
       }
@@ -1391,7 +1398,7 @@ function renderBody(card, body) {
         document.removeEventListener('pointerup', release);
         document.removeEventListener('pointercancel', release);
         window.removeEventListener('blur', onWindowBlur);
-        if (releasePayload !== '') send(releasePayload);
+        if (releasePayload !== '') send(releaseTopic, releasePayload);
       }
 
       function press() {
@@ -1405,7 +1412,7 @@ function renderBody(card, body) {
         btn.textContent = '松开';
         btn.setAttribute('aria-label', '松开发送');
         window.addEventListener('blur', onWindowBlur);
-        send(pressPayload);
+        send(topic, pressPayload);
       }
 
       btn.addEventListener('pointerdown', (event) => {
@@ -3314,6 +3321,150 @@ async function bootstrap() {
   startApp();
 }
 
+/* ================= 主题清单 ================= */
+
+function collectCardTopics(card) {
+  const c = card.config || {};
+  const items = [];
+  const add = (role, topic, payload) => {
+    const name = String(topic || '').trim();
+    if (!name) return;
+    items.push({
+      role,
+      topic: name,
+      payload: payload === undefined || payload === null ? undefined : String(payload),
+    });
+  };
+
+  switch (card.type) {
+    case 'generic':
+    case 'temperature':
+    case 'humidity':
+    case 'progress':
+    case 'status':
+    case 'gauge':
+    case 'line':
+      add('订阅', c.topic);
+      break;
+    case 'toggle':
+      add(
+        '发布',
+        c.topic,
+        '开 ' +
+          (c.onPayload === undefined || c.onPayload === '' ? '1' : c.onPayload) +
+          ' / 关 ' +
+          (c.offPayload === undefined || c.offPayload === '' ? '0' : c.offPayload)
+      );
+      add('状态', c.stateTopic);
+      break;
+    case 'button':
+      add(
+        '按下',
+        c.topic,
+        c.pressPayload === undefined || c.pressPayload === '' ? '1' : c.pressPayload
+      );
+      add(
+        '抬起',
+        c.releaseTopic || c.topic,
+        c.releasePayload === undefined ? '0' : c.releasePayload
+      );
+      break;
+    case 'send':
+      add('发送', c.lastTopic, c.lastPayload);
+      break;
+    case 'countdown':
+      add('到期发布', c.topic, c.payload);
+      break;
+    case 'cron':
+      add('定时发布', c.topic, c.payload);
+      break;
+    case 'condition': {
+      add('订阅', c.topic);
+      const branches = Array.isArray(c.branches) ? c.branches : [];
+      branches.forEach((branch, index) => {
+        if (!branch) return;
+        const expr = (String(branch.op || '') + ' ' + String(branch.value || '')).trim();
+        add(
+          '规则' + (index + 1) + (expr ? ' (' + expr + ')' : ''),
+          branch.topic,
+          branch.payload
+        );
+      });
+      break;
+    }
+    case 'slider':
+      add('发布', c.topic, '数值');
+      add('状态', c.stateTopic);
+      break;
+    case 'range':
+      add('下限发布', c.topicLow, '数值');
+      add('上限发布', c.topicHigh, '数值');
+      add('下限状态', c.stateTopicLow);
+      add('上限状态', c.stateTopicHigh);
+      break;
+    case 'joystick':
+      if (String(c.mode || 'single') === 'two') {
+        add('X 发布', c.topicX, '数值');
+        add('Y 发布', c.topicY, '数值');
+        add('X 状态', c.stateTopicX);
+        add('Y 状态', c.stateTopicY);
+      } else {
+        add('发布', c.topic, '{x,y}');
+        add('状态', c.stateTopic);
+      }
+      break;
+    case 'color':
+      add('发布', c.topic, '{r,g,b,w}');
+      add('状态', c.stateTopic);
+      break;
+    default:
+      break;
+  }
+  return items;
+}
+
+function openTopicsDialog() {
+  const list = $('#topics-list');
+  list.innerHTML = '';
+  let count = 0;
+
+  for (const card of cards) {
+    const items = collectCardTopics(card);
+    if (!items.length) continue;
+    count += items.length;
+
+    const block = el('div', 'topic-card');
+    const head = el('div', 'topic-card-head');
+    const dot = el('span', 'topic-dot');
+    dot.style.background = card.accent;
+    head.append(
+      dot,
+      el('span', 'topic-card-title', card.title),
+      el('span', 'topic-type', (CARD_TYPES[card.type] || {}).name || card.type)
+    );
+    block.append(head);
+
+    for (const item of items) {
+      const row = el('div', 'topic-row');
+      row.append(el('span', 'topic-role', item.role), el('code', 'topic-name', item.topic));
+      if (item.payload !== undefined) {
+        row.append(
+          el('span', 'topic-payload', '负载: ' + (item.payload === '' ? '(空)' : item.payload))
+        );
+      }
+      block.append(row);
+    }
+
+    list.append(block);
+  }
+
+  if (!count) {
+    list.append(el('div', 'topic-empty', '当前没有卡片配置主题'));
+  }
+
+  openModal($('#topics-dialog'));
+}
+
 /* ================= 初始化 ================= */
 
 function openModal(modal) {
@@ -3368,6 +3519,7 @@ function init() {
   });
 
   $('#btn-mqtt').addEventListener('click', openMqttDialog);
+  $('#btn-topics').addEventListener('click', openTopicsDialog);
 
   $('#btn-theme').addEventListener('click', () => {
     applyTheme(appTheme === 'dark' ? 'light' : 'dark');

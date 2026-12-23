@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MQTT Dashboard</title>
-  <link rel="stylesheet" href="css/style.css?v=51">
+  <link rel="stylesheet" href="css/style.css?v=54">
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,16 @@
         </button>
         <div class="menu" id="add-menu" hidden></div>
       </div>
+      <button class="btn btn-icon" id="btn-topics" type="button" title="主题清单" aria-label="主题清单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="8" y1="6" x2="21" y2="6"/>
+          <line x1="8" y1="12" x2="21" y2="12"/>
+          <line x1="8" y1="18" x2="21" y2="18"/>
+          <line x1="3" y1="6" x2="3.01" y2="6"/>
+          <line x1="3" y1="12" x2="3.01" y2="12"/>
+          <line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+      </button>
       <button class="btn btn-icon" id="btn-theme" type="button" title="切换到深色主题" aria-label="切换到深色主题">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
@@ -184,7 +194,26 @@
     </form>
   </div>
 
+  <div class="modal" id="topics-dialog" hidden>
+    <div class="modal-mask"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="topics-dialog-title" tabindex="-1">
+      <header class="dialog-head">
+        <h2 id="topics-dialog-title">主题清单</h2>
+        <button type="button" class="btn-close" data-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </header>
+      <div class="dialog-body" id="topics-list"></div>
+      <footer class="dialog-foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-primary" data-close>关闭</button>
+      </footer>
+    </div>
+  </div>
+
   <script src="/socket.io/socket.io.js"></script>
-  <script src="js/app.js?v=51"></script>
+  <script src="js/app.js?v=54"></script>
 </body>
 </html>
