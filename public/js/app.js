@@ -2934,6 +2934,8 @@ function buildConditionBranchesField(field, branches) {
     topic.placeholder = '发布主题';
     topic.value = branch.topic === undefined || branch.topic === null ? '' : String(branch.topic);
     topic.dataset.part = 'topic';
+    const topicWrap = el('div', 'condition-target condition-target--topic');
+    topicWrap.append(el('span', 'condition-target-label', '主题'), topic);
 
     const payload = document.createElement('input');
     payload.type = 'text';
@@ -2941,6 +2943,8 @@ function buildConditionBranchesField(field, branches) {
     payload.value =
       branch.payload === undefined || branch.payload === null ? '' : String(branch.payload);
     payload.dataset.part = 'payload';
+    const payloadWrap = el('div', 'condition-target condition-target--payload');
+    payloadWrap.append(el('span', 'condition-target-label', '负载'), payload);
 
     const up = el('button', 'condition-move', '↑');
     up.type = 'button';
@@ -2966,7 +2970,7 @@ function buildConditionBranchesField(field, branches) {
     remove.dataset.part = 'remove';
     remove.addEventListener('click', () => row.remove());
 
-    row.append(op, value, topic, payload, up, down, remove);
+    row.append(op, value, topicWrap, payloadWrap, up, down, remove);
     list.append(row);
   }
 
